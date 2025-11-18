@@ -3,6 +3,8 @@ package credentials
 
 import (
 	"bytes"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/gob"
 	"encoding/json"
 	"time"
@@ -28,6 +30,7 @@ type Credentials struct {
 	cname           types.PrincipalName
 	keytab          *keytab.Keytab
 	keyset          []types.EncryptionKey
+	pkinit          *PKInitCredentials
 	password        string
 	attributes      map[string]interface{}
 	validUntil      time.Time
@@ -169,6 +172,30 @@ func (c *Credentials) Password() string {
 // HasPassword queries if the Credentials has a password defined.
 func (c *Credentials) HasPassword() bool {
 	if c.password != "" {
+		return true
+	}
+	return false
+}
+
+// WithPKInit sets the pkinit struct in the Credentials struct.
+func (c *Credentials) WithPKInit(certificate *x509.Certificate, privateKey *rsa.PrivateKey) *Credentials {
+	c.pkinit = &PKInitCredentials{
+		Certificate: certificate,
+		PrivateKey:  privateKey,
+		DHKey:       NewGroup2DHKey(),
+	}
+	c.keyset, c.keytab = nil, keytab.New()
+	return c
+}
+
+// PKInit returns the credential's pkinit struct.
+func (c *Credentials) PKInit() *PKInitCredentials {
+	return c.pkinit
+}
+
+// HasPKInit queries if the Credentials has a pkinit struct defined.
+func (c *Credentials) HasPKInit() bool {
+	if c.pkinit != nil {
 		return true
 	}
 	return false

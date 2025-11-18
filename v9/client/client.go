@@ -2,6 +2,8 @@
 package client
 
 import (
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,6 +38,21 @@ func NewWithPassword(username, realm, password string, krb5conf *config.Config, 
 	creds := credentials.New(username, realm)
 	return &Client{
 		Credentials: creds.WithPassword(password),
+		Config:      krb5conf,
+		settings:    NewSettings(settings...),
+		sessions: &sessions{
+			Entries: make(map[string]*session),
+		},
+		cache: NewCache(),
+	}
+}
+
+// NewWithPKInit creates a new client from a certificate and private key.
+// Set the realm to empty string to use the default realm from config.
+func NewWithPKInit(username string, realm string, certificate *x509.Certificate, privateKey *rsa.PrivateKey, krb5conf *config.Config, settings ...func(*Settings)) *Client {
+	creds := credentials.New(username, realm)
+	return &Client{
+		Credentials: creds.WithPKInit(certificate, privateKey),
 		Config:      krb5conf,
 		settings:    NewSettings(settings...),
 		sessions: &sessions{
@@ -169,7 +186,7 @@ func (cl *Client) IsConfigured() (bool, error) {
 		return false, errors.New("client does not have a define realm")
 	}
 	// Client needs to have either a password, keytab or a session already (later when loading from CCache)
-	if !cl.Credentials.HasPassword() && !cl.Credentials.HasKeyProvider() {
+	if !cl.Credentials.HasPassword() && !cl.Credentials.HasKeyProvider() && !cl.Credentials.HasPKInit() {
 		authTime, _, _, _, err := cl.sessionTimes(cl.Credentials.Domain())
 		if err != nil || authTime.IsZero() {
 			return false, errors.New("client has neither a keytab nor a password set and no session")
@@ -193,7 +210,7 @@ func (cl *Client) Login() error {
 	if ok, err := cl.IsConfigured(); !ok {
 		return err
 	}
-	if !cl.Credentials.HasPassword() && !cl.Credentials.HasKeyProvider() {
+	if !cl.Credentials.HasPassword() && !cl.Credentials.HasKeyProvider() && !cl.Credentials.HasPKInit() {
 		_, endTime, _, _, err := cl.sessionTimes(cl.Credentials.Domain())
 		if err != nil {
 			return krberror.Errorf(err, krberror.KRBMsgError, "no user credentials available and error getting any existing session")
@@ -207,6 +224,12 @@ func (cl *Client) Login() error {
 	ASReq, err := messages.NewASReqForTGT(cl.Credentials.Domain(), cl.Config, cl.Credentials.CName())
 	if err != nil {
 		return krberror.Errorf(err, krberror.KRBMsgError, "error generating new AS_REQ")
+	}
+	if cl.Credentials.HasPKInit() {
+		ASReq, err = messages.BuildPKInitASReq(ASReq, cl.Credentials.PKInit())
+		if err != nil {
+			return krberror.Errorf(err, krberror.KRBMsgError, "error generating AS_REQ for pkinit")
+		}
 	}
 	ASRep, err := cl.ASExchange(cl.Credentials.Domain(), ASReq, 0)
 	if err != nil {
